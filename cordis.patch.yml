@@ -1,0 +1,4 @@
+# DeepSeek Harness bundle patch for dsh-rednote-agent
+- insert:
+    - id: rednote-agent
+      name: dsh-rednote-agent

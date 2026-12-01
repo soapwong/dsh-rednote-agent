@@ -1,0 +1,15 @@
+{
+  "plugin": {
+    "title": "RedNote Studio",
+    "subtitle": "Scoped observation, structured Markdown notes, daily digest reports, and human-in-the-loop draft studio"
+  },
+  "tabs": {
+    "overview": "Switches & Status",
+    "scope": "Observation Scope",
+    "drafts": "Draft Studio",
+    "notes": "Structured Notes",
+    "reports": "Daily Digest",
+    "model": "Model & Tone",
+    "diagnostics": "Diagnostics & Usage"
+  }
+}

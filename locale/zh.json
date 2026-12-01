@@ -1,0 +1,15 @@
+{
+  "plugin": {
+    "title": "小红书工作台",
+    "subtitle": "范围化内容观察、结构化笔记沉淀、每日简报与人工确认草稿工坊"
+  },
+  "tabs": {
+    "overview": "总览与开关",
+    "scope": "观察范围",
+    "drafts": "草稿工坊",
+    "notes": "结构化笔记",
+    "reports": "观察日报",
+    "model": "模型与风格",
+    "diagnostics": "诊断与用量"
+  }
+}
