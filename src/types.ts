@@ -350,8 +350,14 @@ export interface DshLlmStreamChunk {
 }
 
 export interface DshLlmService {
-  listProviders?: () => Promise<Array<{ id: string; name?: string }>> | Array<{ id: string; name?: string }>;
-  listModels?: (provider?: string) => Promise<Array<{ id: string; name?: string; provider?: string; inputModalities?: string[] }>> | Array<{ id: string; name?: string; provider?: string; inputModalities?: string[] }>;
+  listProviders?: () =>
+    | Promise<Array<{ id: string; name?: string; displayName?: string }>>
+    | Array<{ id: string; name?: string; displayName?: string }>;
+  listModels?: (
+    provider?: string,
+  ) =>
+    | Promise<Array<{ id: string; name?: string; displayName?: string; provider?: string; inputModalities?: string[] }>>
+    | Array<{ id: string; name?: string; displayName?: string; provider?: string; inputModalities?: string[] }>;
   resolveModelInfo?: (provider: string, model: string, signal?: AbortSignal) => Promise<DshModelInfo | undefined>;
   stream?: (options: {
     provider: string;

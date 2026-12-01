@@ -196,8 +196,21 @@ describe('DSH RedNote Plugin E2E Integration', () => {
     let savedImageCount = 0;
 
     const mockLlm: DshLlmService = {
-      listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
-      listModels: () => [{ id: 'deepseek-vl', name: 'DeepSeek Vision', provider: 'deepseek', inputModalities: ['text', 'image'] }],
+      listProviders: () => [
+        { id: 'deepseek', name: 'DeepSeek' },
+        { id: 'workbuddy', displayName: 'WorkBuddy' },
+      ],
+      listModels: (provider) => {
+        // Real DSH host requires provider argument; throwing without it guards against regression
+        if (!provider) throw new Error('provider argument is required by DSH llm.listModels(provider)');
+        if (provider === 'deepseek') {
+          return [{ id: 'deepseek-vl', name: 'DeepSeek Vision', provider: 'deepseek', inputModalities: ['text', 'image'] }];
+        }
+        if (provider === 'workbuddy') {
+          return [{ id: 'wb-vision', displayName: 'WorkBuddy Vision', inputModalities: ['text', 'image'] }];
+        }
+        return [];
+      },
       async resolveModelInfo() {
         return { id: 'deepseek-vl', provider: 'deepseek', inputModalities: ['text', 'image'] };
       },
@@ -313,8 +326,19 @@ describe('DSH RedNote Plugin E2E Integration', () => {
       const stateFetch = fetchHandlers.get(`${SETTINGS_API_PREFIX}/state`)!;
       const stateRes = await stateFetch(new Request(`http://127.0.0.1${SETTINGS_API_PREFIX}/state`, { method: 'GET' }));
       assert.equal(stateRes.status, 200);
-      const stateJson = (await stateRes.json()) as { token: string };
+      const stateJson = (await stateRes.json()) as {
+        token: string;
+        modelCatalog: {
+          providers: Array<{ id: string; name: string }>;
+          models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }>;
+        };
+      };
       assert.ok(stateJson.token.length >= 24);
+      assert.equal(stateJson.modelCatalog.providers.length, 2);
+      assert.equal(stateJson.modelCatalog.providers[1]?.name, 'WorkBuddy');
+      assert.ok(
+        stateJson.modelCatalog.models.some((m) => m.provider === 'workbuddy' && m.id === 'wb-vision' && m.supportsImages),
+      );
 
       const updateFetch = fetchHandlers.get(`${SETTINGS_API_PREFIX}/settings/update`)!;
       // Missing CSRF token must be rejected with 403

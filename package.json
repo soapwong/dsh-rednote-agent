@@ -1,6 +1,6 @@
 {
   "name": "dsh-rednote-agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "DeepSeek Harness 原生小红书（RedNote）智能观察、结构化笔记沉淀、每日简报与人工确认草稿工坊插件",
   "license": "MIT",

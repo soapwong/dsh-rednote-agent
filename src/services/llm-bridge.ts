@@ -17,6 +17,7 @@ export interface LlmCatalogSnapshot {
   supportsImages: boolean | null;
   providers: Array<{ id: string; name: string }>;
   models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }>;
+  catalogErrors: Array<{ provider: string; message: string }>;
 }
 
 export interface LlmGenerateResult {
@@ -30,12 +31,21 @@ export interface LlmGenerateResult {
   };
 }
 
+const CATALOG_CACHE_TTL_MS = 30_000;
+const PER_PROVIDER_TIMEOUT_MS = 6_000;
+
 export class LlmBridge {
   private readonly getLlm: () => DshLlmService | undefined;
   private readonly getAttachments: () => DshAttachmentsService | undefined;
   private readonly settingsStore: SettingsStore;
   private readonly ledger: UsageLedger;
   private readonly sessionId = `rednote-agent:${randomUUID()}`;
+  private cachedModels: {
+    key: string;
+    fetchedAt: number;
+    models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }>;
+    errors: Array<{ provider: string; message: string }>;
+  } | null = null;
 
   constructor(options: {
     getLlm: () => DshLlmService | undefined;
@@ -62,7 +72,73 @@ export class LlmBridge {
     return Boolean(route.provider && route.model && typeof this.getLlm()?.stream === 'function');
   }
 
-  async getCatalog(signal?: AbortSignal): Promise<LlmCatalogSnapshot> {
+  private async fetchModelsForProvider(
+    llm: DshLlmService,
+    providerId: string,
+  ): Promise<{
+    models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }>;
+    error?: { provider: string; message: string };
+  }> {
+    if (typeof llm.listModels !== 'function') {
+      return {
+        models: [],
+        error: { provider: providerId, message: 'DSH 模型目录服务尚未就绪。' },
+      };
+    }
+
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const raw = await Promise.race([
+        Promise.resolve().then(() => llm.listModels!(providerId)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('查询模型目录超时')), PER_PROVIDER_TIMEOUT_MS);
+        }),
+      ]);
+
+      if (!Array.isArray(raw)) {
+        return {
+          models: [],
+          error: { provider: providerId, message: '该提供商返回的模型目录格式无效。' },
+        };
+      }
+
+      const seen = new Set<string>();
+      const models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }> = [];
+      for (const m of raw) {
+        if (!m || typeof m.id !== 'string' || !m.id.trim()) continue;
+        const id = m.id.trim();
+        const provider = (typeof m.provider === 'string' && m.provider.trim()) || providerId;
+        const dedupeKey = `${provider}:${id}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        models.push({
+          id,
+          name: (m.name || m.displayName || id).trim(),
+          provider,
+          supportsImages: Array.isArray(m.inputModalities) ? m.inputModalities.includes('image') : false,
+        });
+      }
+
+      return {
+        models,
+        ...(models.length === 0
+          ? { error: { provider: providerId, message: '该提供商下暂无可用模型，请先在 DSH「模型」中启用模型。' } }
+          : {}),
+      };
+    } catch (err) {
+      return {
+        models: [],
+        error: {
+          provider: providerId,
+          message: err instanceof Error ? err.message : '读取该提供商模型列表失败。',
+        },
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async getCatalog(signal?: AbortSignal, options: { force?: boolean } = {}): Promise<LlmCatalogSnapshot> {
     const llm = this.getLlm();
     const saved = this.settingsStore.get().model;
     if (!llm) {
@@ -74,33 +150,53 @@ export class LlmBridge {
         supportsImages: null,
         providers: [],
         models: [],
+        catalogErrors: [],
       };
     }
 
     let providers: Array<{ id: string; name: string }> = [];
-    let models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }> = [];
-
     try {
       const rawProviders = (await llm.listProviders?.()) ?? [];
       providers = rawProviders
-        .filter((p): p is { id: string; name?: string } => Boolean(p?.id))
-        .map((p) => ({ id: p.id, name: p.name || p.id }));
+        .filter((p): p is { id: string; name?: string; displayName?: string } => Boolean(p?.id))
+        .map((p) => ({ id: p.id, name: (p.name || p.displayName || p.id).trim() }));
     } catch {
       providers = [];
     }
 
-    try {
-      const rawModels = (await llm.listModels?.()) ?? [];
-      models = rawModels
-        .filter((m): m is { id: string; name?: string; provider?: string; inputModalities?: string[] } => Boolean(m?.id))
-        .map((m) => ({
-          id: m.id,
-          name: m.name || m.id,
-          provider: m.provider || '',
-          supportsImages: Array.isArray(m.inputModalities) ? m.inputModalities.includes('image') : false,
-        }));
-    } catch {
-      models = [];
+    const cacheKey = JSON.stringify(providers.map((p) => p.id).sort());
+    const now = Date.now();
+    let models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }> = [];
+    let catalogErrors: Array<{ provider: string; message: string }> = [];
+
+    if (
+      !options.force &&
+      this.cachedModels &&
+      this.cachedModels.key === cacheKey &&
+      now - this.cachedModels.fetchedAt < CATALOG_CACHE_TTL_MS
+    ) {
+      models = this.cachedModels.models;
+      catalogErrors = this.cachedModels.errors;
+    } else if (providers.length > 0) {
+      const groups = await Promise.all(providers.map((p) => this.fetchModelsForProvider(llm, p.id)));
+      models = groups.flatMap((g) => g.models);
+      catalogErrors = groups.flatMap((g) => (g.error ? [g.error] : []));
+      this.cachedModels = { key: cacheKey, fetchedAt: now, models, errors: catalogErrors };
+    } else if (typeof llm.listModels === 'function') {
+      // Fallback for non-standard hosts that expose models without provider listing
+      try {
+        const rawModels = (await llm.listModels()) ?? [];
+        models = rawModels
+          .filter((m): m is { id: string; name?: string; displayName?: string; provider?: string; inputModalities?: string[] } => Boolean(m?.id))
+          .map((m) => ({
+            id: m.id,
+            name: (m.name || m.displayName || m.id).trim(),
+            provider: m.provider || '',
+            supportsImages: Array.isArray(m.inputModalities) ? m.inputModalities.includes('image') : false,
+          }));
+      } catch {
+        models = [];
+      }
     }
 
     let supportsImages: boolean | null = null;
@@ -109,7 +205,8 @@ export class LlmBridge {
         const info = await llm.resolveModelInfo(saved.provider, saved.model, signal);
         supportsImages = Boolean(info?.inputModalities?.includes('image'));
       } catch {
-        supportsImages = null;
+        const matched = models.find((m) => m.provider === saved.provider && m.id === saved.model);
+        supportsImages = matched ? matched.supportsImages : null;
       }
     }
 
@@ -121,6 +218,7 @@ export class LlmBridge {
       supportsImages,
       providers,
       models,
+      catalogErrors,
     };
   }
 

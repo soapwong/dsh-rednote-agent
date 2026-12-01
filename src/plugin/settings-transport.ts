@@ -27,6 +27,7 @@ const MAX_BODY_BYTES = 262_144;
 const GET_ROUTES = new Set(['/state', '/notes/read', '/reports/read']);
 const POST_ROUTES = new Set([
   '/settings/update',
+  '/models/refresh',
   '/browser/open',
   '/patrol/run',
   '/patrol/stop',
@@ -146,6 +147,11 @@ export class SettingsApiController {
       if (pathname === '/settings/update') {
         const updated = this.deps.settingsStore.update(input as SettingsPatch);
         return { status: 200, body: { settings: updated } };
+      }
+
+      if (pathname === '/models/refresh') {
+        const modelCatalog = await this.deps.llmBridge.getCatalog(signal, { force: true });
+        return { status: 200, body: { modelCatalog } };
       }
 
       if (pathname === '/browser/open') {

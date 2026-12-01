@@ -51,6 +51,7 @@ interface StatePayload {
     supportsImages: boolean | null;
     providers: Array<{ id: string; name: string }>;
     models: Array<{ id: string; name: string; provider: string; supportsImages: boolean }>;
+    catalogErrors?: Array<{ provider: string; message: string }>;
   };
   patrol: {
     running: boolean;
@@ -1188,7 +1189,16 @@ export function RedNoteSettingsPage(props: { rpc?: TransportRpc }) {
       {tab === 'model' && (
         <div style={styles.col}>
           <section style={styles.card}>
-            <h3 style={{ margin: 0 }}>DSH 主模型路由</h3>
+            <div style={styles.row}>
+              <h3 style={{ margin: 0, flex: 1 }}>DSH 主模型路由</h3>
+              <ActionButton
+                label="刷新模型目录"
+                disabled={Boolean(busyKey)}
+                onClick={() =>
+                  void runAction('refreshModels', '刷新模型目录', () => api.request('/models/refresh', {}))
+                }
+              />
+            </div>
             <p style={styles.muted}>直接复用 DeepSeek Harness 已配置的模型提供商，本插件不单独保存 API Key。建议选择支持图像理解的多模态模型。</p>
             <div style={styles.row}>
               <label style={{ ...styles.col, flex: '1 1 220px' }}>
@@ -1225,6 +1235,13 @@ export function RedNoteSettingsPage(props: { rpc?: TransportRpc }) {
                 </select>
               </label>
             </div>
+            {styleForm.provider &&
+              (state?.modelCatalog.models ?? []).filter((m) => m.provider === styleForm.provider).length === 0 && (
+                <p style={styles.muted}>
+                  {state?.modelCatalog.catalogErrors?.find((e) => e.provider === styleForm.provider)?.message ||
+                    '当前提供商下未读取到模型，请点击「刷新模型目录」或先在 DSH「模型」页确认该提供商已启用模型。'}
+                </p>
+              )}
           </section>
 
           <section style={styles.card}>
